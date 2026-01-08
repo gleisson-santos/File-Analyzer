@@ -28,9 +28,31 @@ export async function runScraper(extractionId: number, startDate: string, endDat
       .build();
 
     await log("Browser started. Navigating to SCI Web...");
-    // The previous URL might be internal or incorrect
-    // http://sciweb.embasanet.ba.gov.br/sci-web/
-    await driver.get('http://sciweb.embasa.ba.gov.br/sci-web/');
+    // The error ERR_NAME_NOT_RESOLVED means the domain is not found.
+    // Try https first, as it's common for public portals.
+    const urls = [
+      'https://sciweb.embasanet.ba.gov.br/sci-web/',
+      'http://sciweb.embasanet.ba.gov.br/sci-web/',
+      'https://sciweb.embasa.ba.gov.br/sci-web/',
+      'http://sciweb.embasa.ba.gov.br/sci-web/'
+    ];
+    
+    let connected = false;
+    for (const urlToTry of urls) {
+      try {
+        await log(`Trying URL: ${urlToTry}`);
+        await driver.get(urlToTry);
+        connected = true;
+        break;
+      } catch (e) {
+        await log(`Failed to connect to ${urlToTry}`);
+      }
+    }
+
+    if (!connected) {
+      throw new Error("Could not resolve or connect to any known SCI Web URLs. This site may be restricted to the Embasa intranet/VPN.");
+    }
+
     
     // Login
     await log("Attempting login...");
