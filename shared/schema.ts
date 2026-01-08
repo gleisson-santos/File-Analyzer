@@ -12,7 +12,16 @@ export const extractions = pgTable("extractions", {
   logs: jsonb("logs").$type<string[]>().default([]),
   downloadUrl: text("download_url"),
   message: text("message"),
+  workerSid: text("worker_sid"), // SID of the worker handling this job
   createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const workers = pgTable("workers", {
+  id: serial("id").primaryKey(),
+  sid: text("sid").notNull().unique(),
+  hostInfo: jsonb("host_info").default({}),
+  status: text("status").notNull().default("online"), // online, offline
+  lastSeen: timestamp("last_seen").defaultNow(),
 });
 
 export const insertExtractionSchema = createInsertSchema(extractions).omit({
@@ -23,8 +32,10 @@ export const insertExtractionSchema = createInsertSchema(extractions).omit({
   logs: true,
   downloadUrl: true,
   message: true,
+  workerSid: true,
   createdAt: true,
 });
 
 export type Extraction = typeof extractions.$inferSelect;
 export type InsertExtraction = z.infer<typeof insertExtractionSchema>;
+export type Worker = typeof workers.$inferSelect;

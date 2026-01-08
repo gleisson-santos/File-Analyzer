@@ -1,18 +1,83 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { api } from "@shared/routes";
+import { api, ws } from "@shared/routes";
 import { runScraper } from "./scraper";
 import { z } from "zod";
+import { Server as SocketIOServer } from "socket.io";
 
 export async function registerRoutes(httpServer: Server, app: Express): Promise<Server> {
+  const io = new SocketIOServer(httpServer, {
+    cors: { origin: "*" }
+  });
+
+  io.on("connection", (socket) => {
+    socket.on("register_worker", async (data) => {
+      try {
+        const validated = ws.send.registerWorker.parse(data);
+        await storage.upsertWorker(socket.id, validated.hostInfo);
+        console.log(`Worker registered: ${socket.id}`);
+      } catch (err) {
+        console.error("Worker registration error:", err);
+      }
+    });
+
+    socket.on("worker_progress", async (data) => {
+      try {
+        const validated = ws.send.workerProgress.parse(data);
+        const extraction = await storage.getExtraction(validated.extractionId);
+        if (extraction) {
+          const logs = extraction.logs || [];
+          await storage.updateExtraction(validated.extractionId, {
+            progress: validated.progresso,
+            logs: [...logs, `[${new Date().toISOString()}] ${validated.mensagem}`]
+          });
+        }
+      } catch (err) {
+        console.error("Worker progress error:", err);
+      }
+    });
+
+    socket.on("worker_done", async (data) => {
+      try {
+        const validated = ws.send.workerDone.parse(data);
+        await storage.updateExtraction(validated.extractionId, {
+          status: "completed",
+          progress: validated.totalBaixado
+        });
+      } catch (err) {
+        console.error("Worker done error:", err);
+      }
+    });
+
+    socket.on("disconnect", async () => {
+      await storage.updateWorkerStatus(socket.id, "offline");
+    });
+  });
+
   app.post(api.extractions.create.path, async (req, res) => {
     try {
       const input = api.extractions.create.input.parse(req.body);
       const extraction = await storage.createExtraction(input);
       
-      // Start scraping in background
-      runScraper(extraction.id, input.startDate, input.endDate).catch(err => console.error("Scraper failed to start", err));
+      const onlineWorkers = await storage.listOnlineWorkers();
+      if (onlineWorkers.length > 0) {
+        // Delegate to first available worker
+        const worker = onlineWorkers[0];
+        io.to(worker.sid).emit("start_job", {
+          extractionId: extraction.id,
+          startDate: input.startDate,
+          endDate: input.endDate,
+          filtro: [
+            "form-filtroAcss-dlgFilterPrefs-tableUser-8-j_idt364",
+            "form-filtroAcss-dlgFilterPrefs-tableUser-9-j_idt364"
+          ]
+        });
+        await storage.updateExtraction(extraction.id, { workerSid: worker.sid, status: "processing" });
+      } else {
+        // Fallback to local server
+        runScraper(extraction.id, input.startDate, input.endDate).catch(err => console.error("Scraper failed to start", err));
+      }
 
       res.status(201).json(extraction);
     } catch (err) {
@@ -34,6 +99,58 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   app.get(api.extractions.list.path, async (req, res) => {
     const list = await storage.listExtractions();
     res.json(list);
+  });
+
+  app.get(api.workers.list.path, async (req, res) => {
+    const list = await storage.listOnlineWorkers();
+    res.json(list);
+  });
+
+  // Endpoint to download the local client script
+  app.get("/api/download/worker", (req, res) => {
+    const clientScript = `
+import socketio
+import os
+import time
+import threading
+from datetime import datetime
+
+sio = socketio.Client()
+SERVER_URL = os.getenv('SERVER_URL', 'https://' + os.getenv('REPL_SLUG', '') + '.' + os.getenv('REPL_OWNER', '') + '.repl.co')
+
+@sio.event
+def connect():
+    print('Connected to server')
+    sio.emit('register_worker', {'hostInfo': {'os': os.name, 'host': os.getenv('COMPUTERNAME', 'local-pc')}})
+
+@sio.on('start_job')
+def on_start_job(data):
+    print('Received job:', data)
+    extraction_id = data.get('extractionId')
+    
+    # Simulate work
+    for i in range(1, 11):
+        time.sleep(1)
+        sio.emit('worker_progress', {
+            'extractionId': extraction_id,
+            'mensagem': f'Local processing step {i}/10',
+            'progresso': i,
+            'numDownloads': i
+        })
+    
+    sio.emit('worker_done', {
+        'extractionId': extraction_id,
+        'totalBaixado': 10
+    })
+
+if __name__ == '__main__':
+    print('Connecting to', SERVER_URL)
+    sio.connect(SERVER_URL, transports=['websocket'])
+    sio.wait()
+    `.trim();
+    res.setHeader("Content-Type", "text/x-python");
+    res.setHeader("Content-Disposition", "attachment; filename=client_local.py");
+    res.send(clientScript);
   });
 
   return httpServer;

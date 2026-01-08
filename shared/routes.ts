@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { insertExtractionSchema, extractions } from './schema';
+import { insertExtractionSchema, extractions, workers } from './schema';
 
 export const errorSchemas = {
   validation: z.object({ message: z.string(), field: z.string().optional() }),
@@ -34,6 +34,15 @@ export const api = {
       },
     },
   },
+  workers: {
+    list: {
+      method: 'GET' as const,
+      path: '/api/workers',
+      responses: {
+        200: z.array(z.custom<typeof workers.$inferSelect>()),
+      },
+    },
+  }
 };
 
 export function buildUrl(path: string, params?: Record<string, string | number>): string {
@@ -47,3 +56,29 @@ export function buildUrl(path: string, params?: Record<string, string | number>)
   }
   return url;
 }
+
+export const ws = {
+  // Client sends these
+  send: {
+    registerWorker: z.object({ hostInfo: z.record(z.any()) }),
+    workerProgress: z.object({
+      extractionId: z.number(),
+      mensagem: z.string(),
+      progresso: z.number(),
+      numDownloads: z.number().optional()
+    }),
+    workerDone: z.object({
+      extractionId: z.number(),
+      totalBaixado: z.number()
+    }),
+  },
+  // Server broadcasts these
+  receive: {
+    startJob: z.object({
+      extractionId: z.number(),
+      startDate: z.string(),
+      endDate: z.string(),
+      filtro: z.array(z.string())
+    }),
+  },
+};
