@@ -28,7 +28,9 @@ export async function runScraper(extractionId: number, startDate: string, endDat
       .build();
 
     await log("Browser started. Navigating to SCI Web...");
-    await driver.get('http://sciweb.embasanet.ba.gov.br/sci-web/');
+    // The previous URL might be internal or incorrect
+    // http://sciweb.embasanet.ba.gov.br/sci-web/
+    await driver.get('http://sciweb.embasa.ba.gov.br/sci-web/');
     
     // Login
     await log("Attempting login...");
