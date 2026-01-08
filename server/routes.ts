@@ -80,7 +80,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       }
 
       res.status(201).json(extraction);
-    } catch (err) {
+    } catch (err: any) {
        if (err instanceof z.ZodError) {
           res.status(400).json({ message: err.errors[0].message });
        } else {
