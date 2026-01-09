@@ -69,6 +69,11 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         const extractionId = data.extractionId || data.session_id;
         const totalBaixado = data.totalBaixado || data.num_downloads || 0;
 
+        if (!extractionId) {
+          console.error("Worker done error: Missing extractionId/session_id");
+          return;
+        }
+
         await storage.updateExtraction(Number(extractionId), {
           status: "completed",
           progress: totalBaixado
@@ -78,8 +83,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
           id: Number(extractionId),
           progress: totalBaixado,
           status: "completed",
-          newLog: `[${new Date().toISOString()}] Extração finalizada com sucesso.`
+          newLog: `[${new Date().toISOString()}] Extração finalizada com sucesso. Status: Concluído.`
         });
+        
+        console.log(`Job ${extractionId} completed by worker ${socket.id}. Worker remains online.`);
       } catch (err) {
         console.error("Worker done error:", err);
       }
