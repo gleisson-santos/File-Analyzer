@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { api, buildUrl } from "@shared/routes";
 import { queryClient, apiRequest } from "@/lib/queryClient";
@@ -12,6 +12,9 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { Download, Monitor, Server, Play, History, Terminal } from "lucide-react";
 import type { Extraction, Worker } from "@shared/schema";
+import { io } from "socket.io-client";
+
+const socket = io(window.location.origin);
 
 export default function Dashboard() {
   const { toast } = useToast();
@@ -23,10 +26,37 @@ export default function Dashboard() {
     refetchInterval: 2000,
   });
 
-  const { data: workers = [] } = useQuery<Worker[]>({
+  const { data: workers = [], refetch: refetchWorkers } = useQuery<Worker[]>({
     queryKey: ["/api/workers"],
     refetchInterval: 5000,
   });
+
+  useEffect(() => {
+    socket.on("extraction_update", (data: any) => {
+      queryClient.setQueryData<Extraction[]>(["/api/extractions"], (old = []) => {
+        return old.map(e => {
+          if (e.id === data.id) {
+            return {
+              ...e,
+              progress: data.progress,
+              status: data.status,
+              logs: e.logs ? [...e.logs, data.newLog] : [data.newLog]
+            };
+          }
+          return e;
+        });
+      });
+    });
+
+    socket.on("workers_update", () => {
+      refetchWorkers();
+    });
+
+    return () => {
+      socket.off("extraction_update");
+      socket.off("workers_update");
+    };
+  }, [refetchWorkers]);
 
   const mutation = useMutation({
     mutationFn: async (data: { startDate: string; endDate: string }) => {
@@ -49,6 +79,12 @@ export default function Dashboard() {
 
   const activeExtraction = extractions.find(e => e.status === "processing");
   const completedExtractions = extractions.filter(e => e.status !== "processing");
+
+  const progressValue = activeExtraction 
+    ? (activeExtraction.total && activeExtraction.total > 0 
+        ? (activeExtraction.progress || 0) / activeExtraction.total * 100 
+        : (activeExtraction.progress || 0) % 100) // Fallback to show movement if total is 0
+    : 0;
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
@@ -124,10 +160,10 @@ export default function Dashboard() {
               <CardContent className="space-y-4">
                 <div className="space-y-2">
                   <div className="flex justify-between text-sm">
-                    <span>Progresso: {activeExtraction.progress} / {activeExtraction.total}</span>
-                    <span>{Math.round((activeExtraction.progress || 0) / (activeExtraction.total || 1) * 100)}%</span>
+                    <span>Downloads: {activeExtraction.progress}</span>
+                    <span>{Math.round(progressValue)}%</span>
                   </div>
-                  <Progress value={(activeExtraction.progress || 0) / (activeExtraction.total || 1) * 100} />
+                  <Progress value={progressValue} />
                 </div>
                 
                 <div className="space-y-2">

@@ -14,9 +14,12 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   io.on("connection", (socket) => {
     socket.on("register_worker", async (data) => {
       try {
-        const validated = ws.send.registerWorker.parse(data);
-        await storage.upsertWorker(socket.id, validated.hostInfo);
+        // Flexibility for different client registration data
+        const hostInfo = data.hostInfo || { host: data.host || "remote-worker", os: data.os || "unknown" };
+        await storage.upsertWorker(socket.id, hostInfo);
         console.log(`Worker registered: ${socket.id}`);
+        // Notify frontend that workers list changed
+        io.emit("workers_update");
       } catch (err) {
         console.error("Worker registration error:", err);
       }
@@ -28,13 +31,32 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
     socket.on("worker_progress", async (data) => {
       try {
-        const validated = ws.send.workerProgress.parse(data);
-        const extraction = await storage.getExtraction(validated.extractionId);
+        // Broaden validation or accept flexible data structure from user's local worker
+        const extractionId = data.extractionId || data.session_id;
+        const progresso = data.progresso || data.num_downloads || 0;
+        const mensagem = data.mensagem || data.message;
+
+        if (!extractionId) {
+          console.error("Worker progress error: Missing extractionId/session_id");
+          return;
+        }
+
+        const extraction = await storage.getExtraction(Number(extractionId));
         if (extraction) {
-          const logs = extraction.logs || [];
-          await storage.updateExtraction(validated.extractionId, {
-            progress: validated.progresso,
-            logs: [...logs, `[${new Date().toISOString()}] ${validated.mensagem}`]
+          const logEntry = `[${new Date().toISOString()}] ${mensagem}`;
+          const logs = [...(extraction.logs || []), logEntry];
+          
+          await storage.updateExtraction(Number(extractionId), {
+            progress: progresso,
+            logs
+          });
+
+          // Broadcast to all clients for real-time update
+          io.emit("extraction_update", {
+            id: Number(extractionId),
+            progress: progresso,
+            newLog: logEntry,
+            status: "processing"
           });
         }
       } catch (err) {
@@ -44,10 +66,19 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
     socket.on("worker_done", async (data) => {
       try {
-        const validated = ws.send.workerDone.parse(data);
-        await storage.updateExtraction(validated.extractionId, {
+        const extractionId = data.extractionId || data.session_id;
+        const totalBaixado = data.totalBaixado || data.num_downloads || 0;
+
+        await storage.updateExtraction(Number(extractionId), {
           status: "completed",
-          progress: validated.totalBaixado
+          progress: totalBaixado
+        });
+
+        io.emit("extraction_update", {
+          id: Number(extractionId),
+          progress: totalBaixado,
+          status: "completed",
+          newLog: `[${new Date().toISOString()}] Extração finalizada com sucesso.`
         });
       } catch (err) {
         console.error("Worker done error:", err);
