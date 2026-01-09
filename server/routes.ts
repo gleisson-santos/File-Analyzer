@@ -22,6 +22,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       }
     });
 
+    socket.on("worker_heartbeat", async () => {
+      await storage.updateWorkerStatus(socket.id, "online");
+    });
+
     socket.on("worker_progress", async (data) => {
       try {
         const validated = ws.send.workerProgress.parse(data);
@@ -51,9 +55,28 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     });
 
     socket.on("disconnect", async () => {
+      console.log(`Worker disconnected: ${socket.id}`);
       await storage.updateWorkerStatus(socket.id, "offline");
     });
   });
+
+  // Periodically clean up stale workers (heartbeat check)
+  setInterval(async () => {
+    try {
+      const onlineWorkers = await storage.listOnlineWorkers();
+      const now = new Date().getTime();
+      const timeout = 30000; // 30 seconds stale timeout
+
+      for (const worker of onlineWorkers) {
+        if (worker.lastSeen && (now - new Date(worker.lastSeen).getTime() > timeout)) {
+          console.log(`Worker ${worker.sid} timed out, setting offline`);
+          await storage.updateWorkerStatus(worker.sid, "offline");
+        }
+      }
+    } catch (err) {
+      console.error("Worker cleanup error:", err);
+    }
+  }, 10000); // Check every 10 seconds
 
   app.post(api.extractions.create.path, async (req, res) => {
     try {
@@ -122,6 +145,15 @@ SERVER_URL = os.getenv('SERVER_URL', 'https://' + os.getenv('REPL_SLUG', '') + '
 def connect():
     print('Connected to server')
     sio.emit('register_worker', {'hostInfo': {'os': os.name, 'host': os.getenv('COMPUTERNAME', 'local-pc')}})
+    
+    # Start heartbeat thread
+    def send_heartbeat():
+        while sio.connected:
+            sio.emit('worker_heartbeat', {})
+            time.sleep(15)
+    
+    thread = threading.Thread(target=send_heartbeat, daemon=True)
+    thread.start()
 
 @sio.on('start_job')
 def on_start_job(data):
